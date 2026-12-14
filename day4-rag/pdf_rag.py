@@ -1,17 +1,36 @@
-import os
 import chromadb
 from chromadb.utils import embedding_functions
 from google import genai
+from google.genai import types
 from pypdf import PdfReader
 
 client = genai.Client()
 
 
+def extract_text_with_gemini(file_path: str) -> str:
+    """Use Gemini's native vision to OCR a scanned/image-only PDF."""
+    print("no digital text found. using gemini vision to transcribe the PDF...")
+    with open(file_path, "rb") as f:
+        pdf_bytes = f.read()
+    response = client.models.generate_content(
+        model="gemini-3.5-flash-lite",
+        contents=[
+            types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+            "Extract and transcribe all readable text from this PDF verbatim. Preserve headings and tables as clean Markdown.",
+        ],
+    )
+    return response.text or ""
+
+
 # 1. Extract text from a real PDF
 def load_pdf(file_path: str) -> str:
+    """Try fast local extraction first; fall back to Gemini Vision for scans."""
     reader = PdfReader(file_path)
-    pages = [page.extract_text() or "" for page in reader.pages]
-    return "\n".join(pages)
+    text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
+
+    if text:
+        return text
+    return extract_text_with_gemini(file_path)
 
 
 # 2. Split text into overlapping chunks
