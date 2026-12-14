@@ -4,7 +4,14 @@ from google import genai
 from google.genai import types
 from pypdf import PdfReader
 
-client = genai.Client()
+client = genai.Client(
+    http_options=types.HttpOptions(
+        retry_options=types.HttpRetryOptions(
+            attempts=5,  # Total tries before giving up
+            initial_delay=2.0,  # Wait 2s after first failure, then back off
+        )
+    )
+)
 
 
 def extract_text_with_gemini(file_path: str) -> str:
