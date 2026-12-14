@@ -42,6 +42,11 @@ if collection.count() == 0:
     raw_text = load_pdf("sample.pdf")
     chunks = chunk_text(raw_text)
 
+    if not chunks:
+        raise ValueError(
+            "no text extracted from sample.pdf. It may be a scanned/image-only PDF."
+        )
+
     collection.add(documents=chunks, ids=[f"chunk_{i}" for i in range(len(chunks))])
     print(f"stored {len(chunks)} chunks in ./chroma_db")
 else:
