@@ -1,17 +1,45 @@
 import chromadb
 from chromadb.utils import embedding_functions
 from google import genai
-from google.genai import types
+from google.genai import types, errors
 from pypdf import PdfReader
-
-client = genai.Client(
-    http_options=types.HttpOptions(
-        retry_options=types.HttpRetryOptions(
-            attempts=5,  # Total tries before giving up
-            initial_delay=2.0,  # Wait 2s after first failure, then back off
-        )
-    )
+from tenacity import (
+    RetryCallState,
+    retry,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_exponential_jitter,
 )
+
+client = genai.Client()
+
+
+def is_retryable_error(exc: BaseException) -> bool:
+    """retry only on transient Gemini rate-limit (429) or overload (503) errors."""
+    return isinstance(exc, errors.APIError) and exc.code in (429, 503)
+
+
+def log_retry_attempt(retry_state: RetryCallState) -> None:
+    """print a clean status message before sleeping."""
+    exc = retry_state.outcome.exception()
+    wait_seconds = retry_state.next_action.sleep
+    print(
+        f"[attempt {retry_state.attempt_number}/5 failed: {exc}]"
+        f"retrying in {wait_seconds:.1f}s..."
+    )
+
+
+@retry(
+    retry=retry_if_exception(is_retryable_error),
+    wait=wait_exponential_jitter(initial=1, max=30, jitter=2),
+    stop=stop_after_attempt(5),
+    before_sleep=log_retry_attempt,
+    reraise=True,  # Raises the original APIError if all 5 attempts fail
+)
+def generate_with_retry(contents):
+    return client.models.generate_content(
+        model="gemini-3.5-flash-lite", contents=contents
+    )
 
 
 def extract_text_with_gemini(file_path: str) -> str:
@@ -19,12 +47,11 @@ def extract_text_with_gemini(file_path: str) -> str:
     print("no digital text found. using gemini vision to transcribe the PDF...")
     with open(file_path, "rb") as f:
         pdf_bytes = f.read()
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=[
+    response = generate_with_retry(
+        [
             types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
             "Extract and transcribe all readable text from this PDF verbatim. Preserve headings and tables as clean Markdown.",
-        ],
+        ]
     )
     return response.text or ""
 
@@ -96,8 +123,6 @@ Context:
 Question: {question}
 """
 
-response = client.models.generate_content(
-    model="gemini-3.5-flash-lite", contents=prompt
-)
+response = generate_with_retry(prompt)
 
 print(f"\nanswer:\n{response.text}")
